@@ -1,54 +1,175 @@
-# Load configuration
-configfile: "config/config.yaml"
+# Snakefile - updated complete RNA-seq workflow
 
-# TODO: Import any necessary Python libraries (e.g., pandas)
+import os
 
-# TODO: Read sample information from config file
+configfile: "../config/config.yaml"
 
-# Rule all: define the final outputs of the workflow
+# Ensure directories exist
+dirs = [
+    "results/qc/raw_fastqc",
+    "results/qc/trimmed_fastqc",
+    "results/trimmed",
+    "results/aligned",
+    "results/counts",
+    "results/analysis",
+    "results/deseq2",
+    "logs"
+]
+
+for d in dirs:
+    os.makedirs(d, exist_ok=True)
+
+SAMPLES = config["samples"]
+READS = config["reads"]
+FASTQ_DIR = config["fastq_dir"]
+REF_FASTA = config["reference"]["fasta"]
+REF_GTF = config["reference"]["gtf"]
+MIN_COUNT = config["min_count"]
+STAR_INDEX_DIR = "data/reference/star_index"  # STAR genome index path
+
 rule all:
     input:
-        # TODO: Add all final output files here
+        expand("results/aligned/{sample}.sorted.bam", sample=SAMPLES),
+        expand("results/aligned/{sample}.sorted.bam.bai", sample=SAMPLES),
+        "results/analysis/pca_plot.pdf",
+        "results/analysis/correlation_heatmap.pdf",
+        "results/deseq2/deseq2_dataset.rds",
+        "results/deseq2/normalized_counts.tsv"
 
+# --- FASTQC raw reads ---
+rule fastqc_raw:
+    input:
+        lambda wc: os.path.join(FASTQ_DIR, f"{wc.sample}_{wc.read}.fastq.gz")
+    output:
+        "results/qc/raw_fastqc/{sample}_{read}_fastqc.html"
+    shell:
+        "fastqc {input} -o results/qc/raw_fastqc"
 
-# ============================================================================
-# TASK 1: Quality Control and Trimming
-# ============================================================================
+# --- Trim Galore ---
+rule trim_galore:
+    input:
+        r1=lambda wc: os.path.join(FASTQ_DIR, f"{wc.sample}_R1.fastq.gz"),
+        r2=lambda wc: os.path.join(FASTQ_DIR, f"{wc.sample}_R2.fastq.gz")
+    output:
+        r1="results/trimmed/{sample}_R1_val_1.fq.gz",
+        r2="results/trimmed/{sample}_R2_val_2.fq.gz"
+    shell:
+        "trim_galore --paired {input.r1} {input.r2} -o results/trimmed"
 
-# TODO: Add rules for fastqc_raw, trim_galore, fastqc_trimmed, multiqc
+# --- STAR genome indexing (run once) ---
+# --- STAR genome indexing (run once) ---
+rule star_index:
+    input:
+        fasta=REF_FASTA
+    output:
+        touch(f"{STAR_INDEX_DIR}/genomeParameters.txt")
+    params:
+        index_dir=STAR_INDEX_DIR
+    threads: 8
+    shell:
+        """
+        mkdir -p {params.index_dir}
+        STAR --runThreadN {threads} \
+             --runMode genomeGenerate \
+             --genomeDir {params.index_dir} \
+             --genomeFastaFiles {input.fasta}
+        """
 
+# --- STAR alignment ---
+rule star_align:
+    input:
+        r1="results/trimmed/{sample}_R1_val_1.fq.gz",
+        r2="results/trimmed/{sample}_R2_val_2.fq.gz",
+        index=rules.star_index.output
+    output:
+        bam="results/aligned/{sample}.bam"
+    threads: 4
+    shell:
+        """
+        mkdir -p results/aligned
+        STAR --runThreadN {threads} \
+             --genomeDir {STAR_INDEX_DIR} \
+             --readFilesIn {input.r1} {input.r2} \
+             --readFilesCommand zcat \
+             --outFileNamePrefix results/aligned/{wildcards.sample}_ \
+             --outSAMtype BAM Unsorted
+        mv results/aligned/{wildcards.sample}_Aligned.out.bam {output.bam}
+        """
 
-# ============================================================================
-# TASK 2: Read Alignment
-# ============================================================================
+# --- Sort and index BAM ---
+rule sort_index_bam:
+    input:
+        bam=rules.star_align.output.bam
+    output:
+        sorted_bam="results/aligned/{sample}.sorted.bam",
+        bam_index="results/aligned/{sample}.sorted.bam.bai"
+    threads: 4
+    shell:
+        """
+        samtools sort -@ {threads} -o {output.sorted_bam} {input.bam}
+        samtools index {output.sorted_bam}
+        """
 
-# TODO: Add rules for star_index, star_align, sort_bam, index_bam, alignment_stats
+# --- FeatureCounts ---
+# --- FeatureCounts ---
+rule featurecounts:
+    input:
+        bam="results/aligned/{sample}.sorted.bam",
+        gtf=REF_GTF
+    output:
+        counts="results/counts/{sample}.counts.txt"
+    threads: 4
+    shell:
+        """
+        featureCounts -p -a {input.gtf} -o {output.counts} -T {threads} {input.bam}
+        """
 
+# --- Aggregate counts ---
+rule aggregate_counts:
+    input:
+        expand("results/counts/{sample}.counts.txt", sample=SAMPLES)
+    output:
+        "results/counts/count_matrix.tsv"
+    log:
+        "logs/aggregate_counts.log"
+    script:
+        "../workflow/scripts/aggregate_counts.py"
 
-# ============================================================================
-# TASK 3: Read Quantification
-# ============================================================================
+# --- PCA plot ---
+rule pca_plot:
+    input:
+        counts="results/counts/count_matrix.tsv",
+        metadata="../config/samples_metadata.tsv"
+    output:
+        "results/analysis/pca_plot.pdf"
+    log:
+        "logs/pca_plot.log"
+    script:
+        "../workflow/scripts/plot_pca.R"
 
-# TODO: Add rule for feature_counts
+# --- Correlation heatmap ---
+rule correlation_plot:
+    input:
+        counts="results/counts/count_matrix.tsv",
+        metadata="../config/samples_metadata.tsv"
+    output:
+        "results/analysis/correlation_heatmap.pdf"
+    log:
+        "logs/correlation_plot.log"
+    script:
+        "../workflow/scripts/plot_correlation.R"
 
-
-# ============================================================================
-# TASK 4: Count Matrix Generation
-# ============================================================================
-
-# TODO: Add rule to aggregate counts using workflow/scripts/aggregate_counts.py
-
-
-# ============================================================================
-# TASK 5: Exploratory Analysis
-# ============================================================================
-
-# TODO: Add rules to generate PCA and correlation plots using R scripts
-
-
-# ============================================================================
-# TASK 6: DESeq2 Preparation  
-# ============================================================================
-
-# TODO: Add rule to prepare DESeq2 dataset using workflow/scripts/prepare_deseq2.R
-
+# --- Prepare DESeq2 ---
+rule prepare_deseq2:
+    input:
+        counts="results/counts/count_matrix.tsv",
+        metadata="../config/samples_metadata.tsv"
+    output:
+        dds="results/deseq2/deseq2_dataset.rds",
+        normalized="results/deseq2/normalized_counts.tsv"
+    log:
+        "logs/prepare_deseq2.log"
+    params:
+        min_count=MIN_COUNT
+    script:
+        "../workflow/scripts/prepare_deseq2.R"

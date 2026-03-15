@@ -1,0 +1,19 @@
+samples:
+  - control_1
+  - control_2
+  - control_3
+  - treatment_1
+  - treatment_2
+  - treatment_3
+
+reads:
+  - R1
+  - R2
+
+fastq_dir: "/home/kum03217/assignment-3-naveenkumartigs-1/data/fastq"
+
+reference:
+  fasta: "/home/kum03217/assignment-3-naveenkumartigs-1/data/reference/anstep_v1.fasta"
+  gtf: "/home/kum03217/assignment-3-naveenkumartigs-1/data/reference/genes.gtf"
+
+min_count: 10
