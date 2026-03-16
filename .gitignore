@@ -1,27 +1,13 @@
-# Snakemake
-.snakemake/
-
-# Results and intermediate files
+# Raw and large data
+data/
 results/
 logs/
+.snakemake/
+tmp/
 
-# Data files (too large for git)
-data/
+# Alignment files
+*.bam
+*.bai
 
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-
-# R
-.Rhistory
-.RData
-.Rproj.user
-
-# OS files
+# OS / editor
 .DS_Store
-Thumbs.db
