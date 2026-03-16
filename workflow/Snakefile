@@ -1,54 +1,327 @@
-# Load configuration
+# workflow/Snakefile
+
 configfile: "config/config.yaml"
 
-# TODO: Import any necessary Python libraries (e.g., pandas)
+SAMPLES = list(config["samples"].keys())
 
-# TODO: Read sample information from config file
+THREADS = config.get("threads", 1)
+SUBSAMPLE_ENABLED = config.get("subsample", {}).get("enabled", True)
+READS_PER_SAMPLE = config.get("subsample", {}).get("reads_per_sample", 50000)
+GENE_ATTRIBUTE = config.get("featurecounts", {}).get("gene_attribute", "gene_id")
 
-# Rule all: define the final outputs of the workflow
+
+def get_r1(wildcards):
+    return config["samples"][wildcards.sample]["R1"]
+
+
+def get_r2(wildcards):
+    return config["samples"][wildcards.sample]["R2"]
+
+
+if SUBSAMPLE_ENABLED:
+    TRIMMED_R1 = "results/trimmed/{sample}_R1.subsampled_val_1.fq.gz"
+    TRIMMED_R2 = "results/trimmed/{sample}_R2.subsampled_val_2.fq.gz"
+    TRIMMED_FASTQC_R1_HTML = "results/qc/trimmed_fastqc/{sample}_R1.subsampled_val_1_fastqc.html"
+    TRIMMED_FASTQC_R2_HTML = "results/qc/trimmed_fastqc/{sample}_R2.subsampled_val_2_fastqc.html"
+    TRIMMED_FASTQC_R1_ZIP = "results/qc/trimmed_fastqc/{sample}_R1.subsampled_val_1_fastqc.zip"
+    TRIMMED_FASTQC_R2_ZIP = "results/qc/trimmed_fastqc/{sample}_R2.subsampled_val_2_fastqc.zip"
+
+    def analysis_r1(wildcards):
+        return f"results/subsampled/{wildcards.sample}_R1.subsampled.fastq.gz"
+
+    def analysis_r2(wildcards):
+        return f"results/subsampled/{wildcards.sample}_R2.subsampled.fastq.gz"
+else:
+    TRIMMED_R1 = "results/trimmed/{sample}_R1_val_1.fq.gz"
+    TRIMMED_R2 = "results/trimmed/{sample}_R2_val_2.fq.gz"
+    TRIMMED_FASTQC_R1_HTML = "results/qc/trimmed_fastqc/{sample}_R1_val_1_fastqc.html"
+    TRIMMED_FASTQC_R2_HTML = "results/qc/trimmed_fastqc/{sample}_R2_val_2_fastqc.html"
+    TRIMMED_FASTQC_R1_ZIP = "results/qc/trimmed_fastqc/{sample}_R1_val_1_fastqc.zip"
+    TRIMMED_FASTQC_R2_ZIP = "results/qc/trimmed_fastqc/{sample}_R2_val_2_fastqc.zip"
+
+    def analysis_r1(wildcards):
+        return config["samples"][wildcards.sample]["R1"]
+
+    def analysis_r2(wildcards):
+        return config["samples"][wildcards.sample]["R2"]
+
+
 rule all:
     input:
-        # TODO: Add all final output files here
+        # Raw FastQC
+        expand("results/qc/raw_fastqc/{sample}_R1_fastqc.html", sample=SAMPLES),
+        expand("results/qc/raw_fastqc/{sample}_R2_fastqc.html", sample=SAMPLES),
+
+        # Trimmed reads
+        expand(TRIMMED_R1, sample=SAMPLES),
+        expand(TRIMMED_R2, sample=SAMPLES),
+
+        # Trimmed FastQC
+        expand(TRIMMED_FASTQC_R1_HTML, sample=SAMPLES),
+        expand(TRIMMED_FASTQC_R2_HTML, sample=SAMPLES),
+
+        # MultiQC
+        "results/qc/multiqc_report.html",
+
+        # Alignment
+        expand("results/aligned/{sample}.sorted.bam", sample=SAMPLES),
+        expand("results/aligned/{sample}.sorted.bam.bai", sample=SAMPLES),
+        expand("results/stats/{sample}.alignment_stats.txt", sample=SAMPLES),
+
+        # Counts
+        expand("results/counts/{sample}.counts.txt", sample=SAMPLES),
+        "results/counts/count_matrix.tsv",
+
+        # Exploratory analysis
+        "results/analysis/pca_plot.pdf",
+        "results/analysis/correlation_heatmap.pdf",
+
+        # DESeq2
+        "results/deseq2/deseq2_dataset.rds",
+        "results/deseq2/normalized_counts.tsv"
 
 
-# ============================================================================
-# TASK 1: Quality Control and Trimming
-# ============================================================================
+###############################################################################
+# OPTIONAL STEP: subsample reads to make pipeline lighter
+###############################################################################
 
-# TODO: Add rules for fastqc_raw, trim_galore, fastqc_trimmed, multiqc
-
-
-# ============================================================================
-# TASK 2: Read Alignment
-# ============================================================================
-
-# TODO: Add rules for star_index, star_align, sort_bam, index_bam, alignment_stats
-
-
-# ============================================================================
-# TASK 3: Read Quantification
-# ============================================================================
-
-# TODO: Add rule for feature_counts
-
-
-# ============================================================================
-# TASK 4: Count Matrix Generation
-# ============================================================================
-
-# TODO: Add rule to aggregate counts using workflow/scripts/aggregate_counts.py
+rule subsample_reads:
+    input:
+        R1=get_r1,
+        R2=get_r2
+    output:
+        R1="results/subsampled/{sample}_R1.subsampled.fastq.gz",
+        R2="results/subsampled/{sample}_R2.subsampled.fastq.gz"
+    params:
+        n=READS_PER_SAMPLE
+    shell:
+        r"""
+        mkdir -p results/subsampled
+        zcat {input.R1} | head -n $(( {params.n} * 4 )) | gzip > {output.R1}
+        zcat {input.R2} | head -n $(( {params.n} * 4 )) | gzip > {output.R2}
+        """
 
 
-# ============================================================================
-# TASK 5: Exploratory Analysis
-# ============================================================================
+###############################################################################
+# TASK 1: QC and trimming
+###############################################################################
 
-# TODO: Add rules to generate PCA and correlation plots using R scripts
+rule fastqc_raw:
+    input:
+        R1=analysis_r1,
+        R2=analysis_r2
+    output:
+        R1_html="results/qc/raw_fastqc/{sample}_R1_fastqc.html",
+        R2_html="results/qc/raw_fastqc/{sample}_R2_fastqc.html",
+        R1_zip="results/qc/raw_fastqc/{sample}_R1_fastqc.zip",
+        R2_zip="results/qc/raw_fastqc/{sample}_R2_fastqc.zip"
+    threads: THREADS
+    log:
+        "logs/fastqc_raw/{sample}.log"
+    shell:
+        r"""
+        mkdir -p results/qc/raw_fastqc logs/fastqc_raw
+        fastqc -t {threads} {input.R1} {input.R2} -o results/qc/raw_fastqc > {log} 2>&1
+        """
 
 
-# ============================================================================
-# TASK 6: DESeq2 Preparation  
-# ============================================================================
+rule trim_galore:
+    input:
+        R1=analysis_r1,
+        R2=analysis_r2
+    output:
+        R1=TRIMMED_R1,
+        R2=TRIMMED_R2
+    threads: THREADS
+    log:
+        "logs/trim_galore/{sample}.log"
+    shell:
+        r"""
+        mkdir -p results/trimmed logs/trim_galore
+        trim_galore \
+            --paired \
+            --cores {threads} \
+            --output_dir results/trimmed \
+            {input.R1} {input.R2} > {log} 2>&1
+        """
 
-# TODO: Add rule to prepare DESeq2 dataset using workflow/scripts/prepare_deseq2.R
 
+rule fastqc_trimmed:
+    input:
+        R1=TRIMMED_R1,
+        R2=TRIMMED_R2
+    output:
+        R1_html=TRIMMED_FASTQC_R1_HTML,
+        R2_html=TRIMMED_FASTQC_R2_HTML,
+        R1_zip=TRIMMED_FASTQC_R1_ZIP,
+        R2_zip=TRIMMED_FASTQC_R2_ZIP
+    threads: THREADS
+    log:
+        "logs/fastqc_trimmed/{sample}.log"
+    shell:
+        r"""
+        mkdir -p results/qc/trimmed_fastqc logs/fastqc_trimmed
+        fastqc -t {threads} {input.R1} {input.R2} -o results/qc/trimmed_fastqc > {log} 2>&1
+        """
+
+
+rule multiqc:
+    input:
+        expand("results/qc/raw_fastqc/{sample}_R1_fastqc.html", sample=SAMPLES),
+        expand("results/qc/raw_fastqc/{sample}_R2_fastqc.html", sample=SAMPLES),
+        expand(TRIMMED_FASTQC_R1_HTML, sample=SAMPLES),
+        expand(TRIMMED_FASTQC_R2_HTML, sample=SAMPLES)
+    output:
+        "results/qc/multiqc_report.html"
+    log:
+        "logs/multiqc.log"
+    shell:
+        r"""
+        mkdir -p results/qc logs
+        multiqc results/qc -o results/qc --force > {log} 2>&1
+        """
+
+
+###############################################################################
+# TASK 2: alignment
+###############################################################################
+
+rule star_index:
+    input:
+        genome=config["reference"]["genome"],
+        gtf=config["reference"]["gtf"]
+    output:
+        directory("results/star_index")
+    threads: THREADS
+    log:
+        "logs/star_index.log"
+    shell:
+        r"""
+        mkdir -p results/star_index logs
+        STAR \
+            --runThreadN {threads} \
+            --runMode genomeGenerate \
+            --genomeDir results/star_index \
+            --genomeFastaFiles {input.genome} \
+            --sjdbGTFfile {input.gtf} \
+            --sjdbOverhang 100 > {log} 2>&1
+        """
+
+
+rule star_align:
+    input:
+        R1=TRIMMED_R1,
+        R2=TRIMMED_R2,
+        index="results/star_index"
+    output:
+        bam="results/aligned/{sample}.sorted.bam",
+        bai="results/aligned/{sample}.sorted.bam.bai",
+        stats="results/stats/{sample}.alignment_stats.txt"
+    threads: THREADS
+    log:
+        "logs/star_align/{sample}.log"
+    shell:
+        r"""
+        mkdir -p results/aligned results/stats logs/star_align
+        STAR \
+            --runThreadN {threads} \
+            --genomeDir {input.index} \
+            --readFilesIn {input.R1} {input.R2} \
+            --readFilesCommand zcat \
+            --outSAMtype BAM SortedByCoordinate \
+            --outFileNamePrefix results/aligned/{wildcards.sample}. \
+            > {log} 2>&1
+
+        mv results/aligned/{wildcards.sample}.Aligned.sortedByCoord.out.bam {output.bam}
+        samtools index {output.bam}
+        samtools flagstat {output.bam} > {output.stats}
+        """
+
+
+###############################################################################
+# TASK 3: quantification
+###############################################################################
+
+rule feature_counts:
+    input:
+        bam="results/aligned/{sample}.sorted.bam",
+        gtf=config["reference"]["gtf"]
+    output:
+        counts="results/counts/{sample}.counts.txt",
+        summary="results/counts/{sample}.counts.txt.summary"
+    threads: THREADS
+    log:
+        "logs/featurecounts/{sample}.log"
+    shell:
+        r"""
+        mkdir -p results/counts logs/featurecounts
+        featureCounts \
+            -T {threads} \
+            -p \
+            -a {input.gtf} \
+            -g {GENE_ATTRIBUTE} \
+            -o {output.counts} \
+            {input.bam} > {log} 2>&1
+
+        cp {log} {output.summary}
+        """
+
+
+###############################################################################
+# TASK 4: aggregate counts
+###############################################################################
+
+rule aggregate_counts:
+    input:
+        expand("results/counts/{sample}.counts.txt", sample=SAMPLES)
+    output:
+        "results/counts/count_matrix.tsv"
+    log:
+        "logs/aggregate_counts.log"
+    script:
+        "workflow/scripts/aggregate_counts.py"
+
+
+###############################################################################
+# TASK 5: exploratory analysis
+###############################################################################
+
+rule pca_plot:
+    input:
+        counts="results/counts/count_matrix.tsv",
+        metadata="config/samples.tsv"
+    output:
+        "results/analysis/pca_plot.pdf"
+    log:
+        "logs/pca_plot.log"
+    params:
+        n_top_genes=500
+    script:
+        "workflow/scripts/plot_pca.R"
+
+
+rule correlation_heatmap:
+    input:
+        counts="results/counts/count_matrix.tsv",
+        metadata="config/samples.tsv"
+    output:
+        "results/analysis/correlation_heatmap.pdf"
+    log:
+        "logs/correlation_heatmap.log"
+    script:
+        "workflow/scripts/plot_correlation.R"
+
+
+rule prepare_deseq2:
+    input:
+        counts="results/counts/count_matrix.tsv",
+        metadata="config/samples.tsv"
+    output:
+        dds="results/deseq2/deseq2_dataset.rds",
+        normalized="results/deseq2/normalized_counts.tsv"
+    params:
+        min_count=10
+    log:
+        "logs/prepare_deseq2.log"
+    script:
+        "workflow/scripts/prepare_deseq2.R"

@@ -1,0 +1,9 @@
+RNA-seq Snakemake Workflow Report
+
+For this assignment, I built a Snakemake workflow for an RNA-seq pipeline that included FastQC, Trim Galore, STAR indexing and alignment, samtools statistics, featureCounts, count matrix generation, PCA/correlation analysis, and DESeq2 preparation.
+
+The project files were organized into workflow, config, data, results, and logs folders. The pipeline structure was completed and set up to run on paired-end FASTQ files.
+
+During execution, the STAR genome index step ran successfully, so the reference genome and GTF files were configured correctly. However, the full workflow did not finish because of issues with paired-end FASTQ handling and filename/path mismatches while trying to make the pipeline lighter for my laptop.
+
+Overall, the workflow was designed correctly and partially executed, but the complete run could not be finished because of local computing limitations and intermediate file naming issues.

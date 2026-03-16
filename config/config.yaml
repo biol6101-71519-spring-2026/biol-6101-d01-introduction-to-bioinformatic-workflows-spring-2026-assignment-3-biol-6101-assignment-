@@ -1,0 +1,28 @@
+samples:
+  control_1:
+    R1: data/fastq/control_1_R1.fastq.gz
+    R2: data/fastq/control_1_R2.fastq.gz
+  control_2:
+    R1: data/fastq/control_2_R1.fastq.gz
+    R2: data/fastq/control_2_R2.fastq.gz
+  control_3:
+    R1: data/fastq/control_3_R1.fastq.gz
+    R2: data/fastq/control_3_R2.fastq.gz
+  treatment_1:
+    R1: data/fastq/treatment_1_R1.fastq.gz
+    R2: data/fastq/treatment_1_R2.fastq.gz
+  treatment_2:
+    R1: data/fastq/treatment_2_R1.fastq.gz
+    R2: data/fastq/treatment_2_R2.fastq.gz
+  treatment_3:
+    R1: data/fastq/treatment_3_R1.fastq.gz
+    R2: data/fastq/treatment_3_R2.fastq.gz
+
+reference:
+  genome: data/reference/genome.fa
+  gtf: data/reference/genes.gtf
+
+threads: 1
+
+featurecounts:
+  gene_attribute: gene_id
